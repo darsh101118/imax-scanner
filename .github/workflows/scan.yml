@@ -1,0 +1,49 @@
+name: IMAX scanner
+on:
+  schedule:
+    - cron: "3-59/5 * * * *"   # about every 5 minutes
+  workflow_dispatch:            # adds the manual "Run workflow" button
+
+permissions:
+  contents: read
+
+concurrency:
+  group: imax-scanner
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+
+      - name: Restore alerted sessions
+        uses: actions/cache/restore@v5
+        with:
+          path: seen_sessions.json
+          key: seen-none
+          restore-keys: seen-
+
+      - name: Test Discord (manual runs only)
+        if: github.event_name == 'workflow_dispatch'
+        run: python scanner.py --test-alert
+
+      - name: Check IMAX
+        run: python scanner.py --once
+
+      - name: Save alerted sessions
+        if: hashFiles('seen_sessions.json') != ''
+        uses: actions/cache/save@v5
+        with:
+          path: seen_sessions.json
+          key: seen-${{ hashFiles('seen_sessions.json') }}
+
+      - name: Fail the run if the check had problems
+        run: |
+          if grep -E "backing off|Discord|ERROR" scanner.log; then exit 1; fi
